@@ -1,0 +1,310 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Transporte Santa Cruz</title>
+
+    <!-- ESTILOS -->
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+
+    <style>
+        body, html { height: 100%; margin: 0; overflow: hidden; font-family: 'Segoe UI', Roboto, sans-serif; }
+        
+        #map-container { position: absolute; top: 0; left: 0; right: 0; bottom: 0; z-index: 1; }
+
+        .app-sidebar {
+            position: absolute; top: 20px; left: 20px; width: 380px; height: calc(100% - 40px);
+            background: white; z-index: 1000; border-radius: 12px;
+            box-shadow: 0 4px 20px rgba(0,0,0,0.15);
+            display: flex; flex-direction: column; transition: transform 0.3s ease;
+        }
+
+        .sidebar-header { background: #2c3e50; color: white; padding: 20px; }
+        .sidebar-content { flex: 1; padding: 20px; overflow-y: auto; position: relative; }
+
+        .search-box {
+            background: #f8f9fa; border-radius: 8px; padding: 15px;
+            margin-bottom: 20px; border: 1px solid #e9ecef;
+        }
+        .form-control { border: none; background: transparent; box-shadow: none; font-weight: 500; }
+        .form-control:focus { background: transparent; box-shadow: none; }
+        .divider { height: 1px; background: #dee2e6; margin: 5px 0 5px 40px; }
+
+        /* Lista de resultados de búsqueda (Autocompletado) */
+        #resultados-busqueda {
+            position: absolute; top: 180px; left: 20px; right: 20px;
+            background: white; border: 1px solid #ddd; border-radius: 0 0 8px 8px;
+            z-index: 2000; max-height: 200px; overflow-y: auto; display: none;
+            box-shadow: 0 4px 10px rgba(0,0,0,0.1);
+        }
+        .item-resultado { padding: 10px; cursor: pointer; border-bottom: 1px solid #eee; font-size: 0.9em; }
+        .item-resultado:hover { background-color: #f1f1f1; }
+        .item-resultado i { color: #aaa; margin-right: 8px; }
+
+        .ruta-card {
+            border: 1px solid #eee; border-radius: 8px; padding: 12px; margin-bottom: 10px;
+            cursor: pointer; display: flex; align-items: center; transition: all 0.2s;
+        }
+        .ruta-card:hover { background-color: #f8f9fa; transform: translateY(-2px); }
+        .ruta-icon {
+            width: 40px; height: 40px; background: #e3f2fd; color: #0d6efd;
+            border-radius: 50%; display: flex; align-items: center; justify-content: center;
+            margin-right: 15px;
+        }
+
+        .fab-gps {
+            position: absolute; bottom: 30px; right: 30px; width: 50px; height: 50px;
+            background: white; border-radius: 50%; box-shadow: 0 4px 10px rgba(0,0,0,0.2);
+            z-index: 1000; border: none; font-size: 20px; color: #333; cursor: pointer;
+        }
+        .fab-gps:hover { background-color: #f0f0f0; }
+
+        /* Animación para el punto de destino (Efecto Pulse) */
+        .destino-pulse {
+            animation: pulse-red 2s infinite;
+            border-radius: 50%;
+            border: 2px solid white;
+            box-shadow: 0 0 5px rgba(0,0,0,0.5);
+        }
+        @keyframes pulse-red {
+            0% { box-shadow: 0 0 0 0 rgba(220, 53, 69, 0.7); }
+            70% { box-shadow: 0 0 0 10px rgba(220, 53, 69, 0); }
+            100% { box-shadow: 0 0 0 0 rgba(220, 53, 69, 0); }
+        }
+
+        @media (max-width: 768px) {
+            .app-sidebar {
+                top: auto; left: 0; bottom: 0; width: 100%; height: 60%;
+                border-radius: 20px 20px 0 0; margin: 0;
+            }
+            .fab-gps { bottom: 65%; right: 20px; }
+        }
+    </style>
+</head>
+<body>
+
+    <div class="app-sidebar">
+        <div class="sidebar-header d-flex justify-content-between align-items-center">
+            <div><h5 class="m-0 fw-bold"><i class="fas fa-bus me-2"></i>Mi Transporte</h5></div>
+            {% if user.is_authenticated %}
+                <a href="/admin/" class="btn btn-sm btn-outline-light">Admin</a>
+            {% else %}
+                <a href="/admin/" class="btn btn-sm btn-light text-dark">Login</a>
+            {% endif %}
+        </div>
+
+        <div class="sidebar-content">
+            <!-- CAJA DE BÚSQUEDA -->
+            <div class="search-box">
+                <!-- Origen -->
+                <div class="input-group">
+                    <span class="input-group-text"><i class="fas fa-circle text-primary" style="font-size: 10px;"></i></span>
+                    <input type="text" id="input-origen" class="form-control" placeholder="Tu ubicación" value="Mi Ubicación">
+                </div>
+                <div class="divider"></div>
+                <!-- Destino -->
+                <div class="input-group">
+                    <span class="input-group-text"><i class="fas fa-square text-danger" style="font-size: 10px;"></i></span>
+                    <input type="text" id="input-destino" class="form-control" placeholder="¿A dónde vas?" autocomplete="off">
+                </div>
+            </div>
+
+            <!-- Lista de resultados de autocompletado -->
+            <div id="resultados-busqueda"></div>
+
+            <button class="btn btn-primary w-100 py-2 mb-4 fw-bold shadow-sm" onclick="buscarRutaRecomendada()">
+                Buscar Rutas <i class="fas fa-search ms-2"></i>
+            </button>
+
+            <h6 class="text-muted text-uppercase small fw-bold mb-3">Rutas Disponibles</h6>
+            <div id="lista-rutas">
+                {% for ruta in rutas %}
+                <div class="ruta-card" onclick="centrarRuta({{ ruta.id }})">
+                    <div class="ruta-icon"><i class="fas fa-bus"></i></div>
+                    <div>
+                        <h6 class="m-0 fw-bold">{{ ruta.nombre }}</h6>
+                        <small class="text-muted">{{ ruta.origen }} ➝ {{ ruta.destino }}</small>
+                    </div>
+                </div>
+                {% empty %}
+                    <p class="text-muted text-center">No hay rutas registradas.</p>
+                {% endfor %}
+            </div>
+        </div>
+    </div>
+
+    <button class="fab-gps" onclick="ubicarUsuario()" title="Centrar mi ubicación"><i class="fas fa-crosshairs"></i></button>
+    <div id="map-container"></div>
+
+    <!-- SCRIPTS -->
+    <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/js/bootstrap.bundle.min.js"></script>
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+
+    <script>
+        // 1. INICIALIZAR EL MAPA (CON LÍMITES EN SANTA CRUZ)
+        // Definimos los límites (Norte-Oeste, Sur-Este) aproximados de Santa Cruz metropolitana
+        var limitesSantaCruz = L.latLngBounds(
+            L.latLng(-17.60, -63.35), // Esquina superior izquierda (Norte/Oeste)
+            L.latLng(-18.00, -62.90)  // Esquina inferior derecha (Sur/Este)
+        );
+
+        var map = L.map('map-container', { 
+            zoomControl: false,
+            // Esto evita que el usuario arrastre el mapa fuera de Santa Cruz
+            maxBounds: limitesSantaCruz,
+            maxBoundsViscosity: 1.0, 
+            minZoom: 12 // Evita que se aleje demasiado y vea todo el país
+        }).setView([-17.7833, -63.1821], 13);
+        
+        L.control.zoom({ position: 'topright' }).addTo(map);
+        L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19 }).addTo(map);
+
+        var marcadorDestino = null;
+        var rutasLayers = {};
+        
+        // --- COLORES ALEATORIOS ---
+        function getRandomColor() {
+            var colors = ['#007bff', '#e83e8c', '#dc3545', '#fd7e14', '#28a745', '#20c997'];
+            return colors[Math.floor(Math.random() * colors.length)];
+        }
+
+        // --- DIBUJAR RUTAS DESDE DJANGO ---
+        {% for ruta in rutas %}
+            {% if ruta.coordenadas %}
+                try {
+                    var rawCoords = "{{ ruta.coordenadas|escapejs }}";
+                    if (rawCoords && rawCoords !== "null") {
+                        var latlngs = JSON.parse(rawCoords);
+                        var color = getRandomColor();
+                        var polyline = L.polyline(latlngs, {
+                            color: color, 
+                            weight: 5, 
+                            opacity: 0.7,
+                            lineCap: 'round',
+                            lineJoin: 'round'
+                        }).addTo(map);
+                        
+                        polyline.bindPopup(`<b>{{ ruta.nombre }}</b><br>{{ ruta.origen }} - {{ ruta.destino }}`);
+                        rutasLayers[{{ ruta.id }}] = polyline;
+                    }
+                } catch (e) { console.error(e); }
+            {% endif %}
+        {% endfor %}
+
+        function centrarRuta(id) {
+            if(rutasLayers[id]) { 
+                map.fitBounds(rutasLayers[id].getBounds()); 
+                rutasLayers[id].openPopup();
+            }
+        }
+
+        // 2. LÓGICA DE BÚSQUEDA (VALIDACIÓN SANTA CRUZ)
+        var inputDestino = document.getElementById('input-destino');
+        var divResultados = document.getElementById('resultados-busqueda');
+        var timeoutBusqueda = null;
+
+        inputDestino.addEventListener('input', function() {
+            var query = this.value;
+            if (query.length < 3) { divResultados.style.display = 'none'; return; }
+
+            clearTimeout(timeoutBusqueda);
+            timeoutBusqueda = setTimeout(function() {
+                realizarBusquedaNominatim(query);
+            }, 500);
+        });
+
+        function realizarBusquedaNominatim(query) {
+            // "viewbox" define el rectángulo de Santa Cruz para la búsqueda
+            // Formato: left,top,right,bottom (Oeste, Norte, Este, Sur)
+            var viewbox = "-63.30,-17.60,-63.00,-18.00";
+            
+            // "bounded=1" obliga a buscar SOLO dentro de ese rectángulo
+            var url = `https://nominatim.openstreetmap.org/search?format=json&q=${query}&viewbox=${viewbox}&bounded=1&limit=5`;
+
+            fetch(url)
+                .then(response => response.json())
+                .then(data => {
+                    divResultados.innerHTML = '';
+                    if (data.length > 0) {
+                        divResultados.style.display = 'block';
+                        data.forEach(lugar => {
+                            // Limpiamos el nombre para que no salga "Santa Cruz de la Sierra..." en todo
+                            var nombreCorto = lugar.display_name.split(',')[0];
+                            var direccionCompleta = lugar.display_name;
+
+                            var div = document.createElement('div');
+                            div.className = 'item-resultado';
+                            div.innerHTML = `
+                                <div><i class="fas fa-map-marker-alt text-danger"></i> <strong>${nombreCorto}</strong></div>
+                                <small class="text-muted" style="margin-left: 20px; font-size: 0.8em;">${direccionCompleta}</small>
+                            `;
+                            div.onclick = function() {
+                                seleccionarDestino(lugar, nombreCorto);
+                            };
+                            divResultados.appendChild(div);
+                        });
+                    } else {
+                        divResultados.style.display = 'none';
+                    }
+                })
+                .catch(err => console.error("Error buscando:", err));
+        }
+
+        function seleccionarDestino(lugar, nombreCorto) {
+            // Poner texto en el input
+            inputDestino.value = nombreCorto;
+            divResultados.style.display = 'none';
+
+            var lat = parseFloat(lugar.lat);
+            var lon = parseFloat(lugar.lon);
+
+            // Borrar marcador anterior si existe
+            if (marcadorDestino) map.removeLayer(marcadorDestino);
+
+            // CREAR EL PUNTITO ROJO (Visualmente atractivo)
+            marcadorDestino = L.circleMarker([lat, lon], {
+                radius: 10,
+                fillColor: "#dc3545", // Rojo peligro
+                color: "#fff",        // Borde blanco
+                weight: 3,
+                opacity: 1,
+                fillOpacity: 1,
+                className: 'destino-pulse' // Clase CSS para la animación
+            }).addTo(map);
+            
+            // Añadir popup
+            marcadorDestino.bindPopup("<b>Destino:</b><br>" + nombreCorto).openPopup();
+            
+            // Volar hacia el destino
+            map.flyTo([lat, lon], 16);
+        }
+
+        // 3. MI UBICACIÓN
+        function ubicarUsuario() {
+            if (navigator.geolocation) {
+                navigator.geolocation.getCurrentPosition(function(position) {
+                    var lat = position.coords.latitude;
+                    var lon = position.coords.longitude;
+                    
+                    // Marcador azul para usuario
+                    L.circleMarker([lat, lon], {
+                        radius: 8, fillColor: "#4285F4", color: "#fff", weight: 3, fillOpacity: 1
+                    }).addTo(map);
+                    
+                    map.setView([lat, lon], 16);
+                });
+            } else { alert("GPS no disponible"); }
+        }
+
+        function buscarRutaRecomendada() {
+            if (!marcadorDestino) { alert("Por favor selecciona un destino primero."); return; }
+            // Aquí iría la lógica para enviar coordenadas al backend
+            alert("Buscando rutas hacia: " + inputDestino.value);
+        }
+
+    </script>
+</body>
+</html>

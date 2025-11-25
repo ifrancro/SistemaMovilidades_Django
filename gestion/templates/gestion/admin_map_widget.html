@@ -1,0 +1,121 @@
+<!-- 1. Cargar Leaflet y Leaflet Routing Machine -->
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+<link rel="stylesheet" href="https://unpkg.com/leaflet-routing-machine@latest/dist/leaflet-routing-machine.css" />
+
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script src="https://unpkg.com/leaflet-routing-machine@latest/dist/leaflet-routing-machine.js"></script>
+
+<style>
+    #mapa-admin { height: 500px; width: 100%; margin-bottom: 10px; border: 1px solid #ccc; }
+    .btn-accion { 
+        background: #007bff; color: white; border: none; padding: 8px 15px; 
+        cursor: pointer; margin-right: 5px; border-radius: 4px;
+    }
+    .btn-borrar { background: #dc3545; }
+    .leaflet-routing-container { display: none !important; } /* Ocultar la caja de instrucciones de texto */
+</style>
+
+<!-- Contenedor del Mapa -->
+<div id="mapa-admin"></div>
+
+<!-- Botonera -->
+<button type="button" class="btn-accion btn-borrar" onclick="borrarRuta()">🗑️ Borrar Ruta</button>
+<span style="font-size: 0.9em; color: #666;">Haga clic en el mapa para agregar puntos (Inicio, Paradas, Fin). El sistema calculará la ruta por las calles.</span>
+
+<!-- TextArea Oculto (Aquí se guardan los datos para Django) -->
+<textarea name="{{ widget.name }}" id="id_{{ widget.name }}" rows="10" cols="40" style="display:none;">{{ widget.value|default:'' }}</textarea>
+
+<script>
+    document.addEventListener("DOMContentLoaded", function() {
+        
+        // --- A. INICIALIZAR EL MAPA ---
+        var map = L.map('mapa-admin').setView([-17.7833, -63.1821], 13); // Santa Cruz
+
+        L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+            maxZoom: 19,
+            attribution: 'Sistema Rutas'
+        }).addTo(map);
+
+        var routingControl = null;
+        var waypoints = []; // Puntos de control (donde hiciste clic)
+
+        // --- B. FUNCIÓN: RECUPERAR RUTA EXISTENTE (AL EDITAR) ---
+        var rawData = document.getElementById("id_{{ widget.name }}").value;
+        
+        // Si ya hay una ruta guardada, intentamos dibujarla solo visualmente
+        // (Nota: OSRM recalculará si tocamos algo, pero esto sirve de vista previa)
+        if (rawData) {
+            try {
+                var savedPoints = JSON.parse(rawData);
+                if (savedPoints.length > 0) {
+                    // Dibujamos una línea simple para mostrar lo que hay guardado
+                    L.polyline(savedPoints, {color: 'blue', weight: 5}).addTo(map);
+                    // Centramos el mapa
+                    map.fitBounds(L.polyline(savedPoints).getBounds());
+                }
+            } catch(e) { console.log("No hay ruta válida previa"); }
+        }
+
+        // --- C. INICIALIZAR EL CONTROL DE RUTAS (OSRM) ---
+        // Lo configuramos pero no le damos puntos todavía
+        function iniciarRouting() {
+            routingControl = L.Routing.control({
+                waypoints: waypoints,
+                routeWhileDragging: true, // Recalcular al arrastrar puntos
+                show: false, // No mostrar panel de instrucciones
+                createMarker: function(i, wp, nWps) {
+                    // Marcadores personalizados (A, B, C...)
+                    return L.marker(wp.latLng, {
+                        draggable: true
+                    });
+                },
+                lineOptions: {
+                    styles: [{color: 'blue', opacity: 0.6, weight: 5}]
+                }
+            }).addTo(map);
+
+            // EVENTO CLAVE: Cuando OSRM calcula una ruta (Routes Found)
+            routingControl.on('routesfound', function(e) {
+                var routes = e.routes;
+                var rutaCalculada = routes[0]; // Tomamos la primera opción (la mejor)
+                
+                // Extraemos TODAS las coordenadas del camino (curvas incluidas)
+                var coordenadas = rutaCalculada.coordinates.map(function(coord) {
+                    return [coord.lat, coord.lng];
+                });
+
+                // Guardamos en el TextArea oculto para Django
+                document.getElementById("id_{{ widget.name }}").value = JSON.stringify(coordenadas);
+                
+                console.log("Ruta calculada y guardada: " + coordenadas.length + " puntos.");
+            });
+        }
+
+        // Iniciamos el sistema vacío
+        iniciarRouting();
+
+        // --- D. EVENTO CLIC EN EL MAPA (AGREGAR PUNTOS) ---
+        map.on('click', function(e) {
+            var newPoint = L.latLng(e.latlng.lat, e.latlng.lng);
+            waypoints.push(newPoint);
+            
+            // Actualizamos el router con los nuevos puntos
+            routingControl.setWaypoints(waypoints);
+        });
+
+        // --- E. FUNCIÓN BORRAR ---
+        window.borrarRuta = function() {
+            waypoints = [];
+            routingControl.setWaypoints([]); // Limpia el mapa
+            document.getElementById("id_{{ widget.name }}").value = ""; // Limpia el input
+            
+            // Limpiar cualquier línea residual (si venía de cargar datos previos)
+            map.eachLayer(function(layer) {
+                if (layer instanceof L.Polyline && !(layer instanceof L.Routing.Line)) {
+                    map.removeLayer(layer);
+                }
+            });
+        }
+
+    });
+</script>
